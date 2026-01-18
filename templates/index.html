@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>潜力华裔足球小将挖掘工具</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>⚽ 潜力华裔足球小将挖掘工具</h1>
+            <p class="subtitle">发现并追踪海外华裔球员的潜力</p>
+        </header>
+
+        <!-- 统计面板 -->
+        <div class="stats-panel">
+            <div class="stat-card">
+                <div class="stat-label">球员总数</div>
+                <div class="stat-value" id="total-players">-</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">平均年龄</div>
+                <div class="stat-value" id="avg-age">-</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">平均潜力评分</div>
+                <div class="stat-value" id="avg-potential">-</div>
+            </div>
+        </div>
+
+        <!-- 操作栏 -->
+        <div class="action-bar">
+            <div class="search-box">
+                <input type="text" id="search-input" placeholder="搜索球员姓名...">
+                <button onclick="searchPlayers()">🔍 搜索</button>
+            </div>
+            <div class="action-buttons">
+                <button class="btn-primary" onclick="updateData()" id="update-btn">🔄 一键更新数据</button>
+                <select id="sort-select" onchange="sortPlayers()">
+                    <option value="潜力评分">按潜力评分排序</option>
+                    <option value="年龄">按年龄排序</option>
+                    <option value="总评">按总评排序</option>
+                    <option value="潜力">按潜力排序</option>
+                    <option value="身价数值">按身价排序</option>
+                </select>
+                <select id="per-page-select" onchange="changePerPage()">
+                    <option value="10">每页 10 条</option>
+                    <option value="20" selected>每页 20 条</option>
+                    <option value="50">每页 50 条</option>
+                    <option value="100">每页 100 条</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- 主内容区 -->
+        <div class="main-content">
+            <!-- 球员列表 -->
+            <div class="players-section">
+                <h2>球员榜单</h2>
+                <div class="table-container">
+                    <table id="players-table">
+                        <thead>
+                            <tr>
+                                <th>排名</th>
+                                <th>姓名</th>
+                                <th>年龄</th>
+                                <th>总评</th>
+                                <th>潜力</th>
+                                <th>身价</th>
+                                <th>潜力评分</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="players-tbody">
+                            <tr>
+                                <td colspan="8" class="loading">加载中...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <!-- 分页控件 -->
+                <div class="pagination-container" id="pagination-container">
+                    <div class="pagination-info">
+                        <span id="pagination-info">共 0 条，每页 20 条</span>
+                    </div>
+                    <div class="pagination-controls" id="pagination-controls">
+                        <!-- 分页按钮将通过JavaScript动态生成 -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- 雷达图 -->
+            <div class="chart-section">
+                <h2>球员能力雷达图</h2>
+                <div class="chart-container">
+                    <canvas id="radar-chart"></canvas>
+                </div>
+                <p class="chart-hint">点击表格中的"查看详情"按钮查看球员能力雷达图</p>
+            </div>
+        </div>
+
+        <!-- 历史记录 -->
+        <div class="history-section">
+            <h2>历史记录</h2>
+            <button class="btn-secondary" onclick="loadHistory()">📋 查看历史记录</button>
+            <div id="history-list"></div>
+        </div>
+    </div>
+
+    <!-- 加载提示 -->
+    <div id="loading-overlay" class="loading-overlay" style="display: none;">
+        <div class="loading-spinner"></div>
+        <p>正在处理，请稍候...</p>
+    </div>
+
+    <script>
+        let radarChart = null;
+        let currentPlayers = [];
+        let currentPage = 1;
+        let perPage = 20;
+        let totalPages = 1;
+        let totalPlayers = 0;
+        let currentSearch = '';
+        let currentSort = '潜力评分';
+
+        // 页面加载时初始化
+        window.onload = function() {
+            loadPlayers(1);
+            loadStats();
+            initRadarChart();
+        };
+
+        // 初始化雷达图
+        function initRadarChart() {
+            const ctx = document.getElementById('radar-chart').getContext('2d');
+            radarChart = new Chart(ctx, {
+                type: 'radar',
+                data: {
+                    labels: ['潜力评分', '总评', '潜力', '年龄(反向)', '身价因子'],
+                    datasets: [{
+                        label: '球员能力',
+                        data: [0, 0, 0, 0, 0],
+                        backgroundColor: 'rgba(54, 162, 235, 0.2)',
+                        borderColor: 'rgba(54, 162, 235, 1)',
+                        borderWidth: 2
+                    }]
+                },
+                options: {
+                    scales: {
+                        r: {
+                            beginAtZero: true,
+                            max: 100
+                        }
+                    },
+                    responsive: true,
+                    maintainAspectRatio: true
+                }
+            });
+        }
+
+        // 加载球员列表（带分页）
+        function loadPlayers(page = 1) {
+            currentPage = page;
+            let url = `/api/players?page=${page}&per_page=${perPage}`;
+            
+            if (currentSearch) {
+                url += `&search=${encodeURIComponent(currentSearch)}`;
+            }
+            if (currentSort) {
+                url += `&sort=${encodeURIComponent(currentSort)}&order=desc`;
+            }
+            
+            fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    currentPlayers = data.players || [];
+                    const pagination = data.pagination || {};
+                    
+                    totalPages = pagination.total_pages || 1;
+                    totalPlayers = pagination.total || 0;
+                    currentPage = pagination.page || 1;
+                    
+                    displayPlayers(currentPlayers, pagination);
+                    renderPagination(pagination);
+                })
+                .catch(error => {
+                    console.error('加载球员数据失败:', error);
+                    document.getElementById('players-tbody').innerHTML = 
+                        '<tr><td colspan="8" class="error">加载失败，请检查数据文件</td></tr>';
+                });
+        }
+
+        // 显示球员列表
+        function displayPlayers(players, pagination) {
+            const tbody = document.getElementById('players-tbody');
+            
+            if (players.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="8" class="empty">暂无数据，请点击"一键更新数据"按钮获取数据</td></tr>';
+                return;
+            }
+
+            // 计算当前页的起始排名
+            const startRank = (pagination.page - 1) * pagination.per_page + 1;
+
+            tbody.innerHTML = players.map((player, index) => `
+                <tr>
+                    <td>${startRank + index}</td>
+                    <td>${player.姓名 || '-'}</td>
+                    <td>${player.年龄 || '-'}</td>
+                    <td>${player.总评 || '-'}</td>
+                    <td>${player.潜力 || '-'}</td>
+                    <td>${player.身价 || '-'}</td>
+                    <td><span class="score">${player.潜力评分 || '-'}</span></td>
+                    <td><button class="btn-view" onclick="showPlayerDetail('${player.姓名}')">查看详情</button></td>
+                </tr>
+            `).join('');
+        }
+
+        // 渲染分页控件
+        function renderPagination(pagination) {
+            const container = document.getElementById('pagination-controls');
+            const info = document.getElementById('pagination-info');
+            
+            // 更新分页信息
+            info.textContent = `共 ${pagination.total || 0} 条，每页 ${pagination.per_page || perPage} 条，第 ${pagination.page || 1} / ${pagination.total_pages || 1} 页`;
+            
+            if (!pagination || pagination.total_pages <= 1) {
+                container.innerHTML = '';
+                return;
+            }
+            
+            const page = pagination.page || 1;
+            const totalPages = pagination.total_pages || 1;
+            
+            let html = '';
+            
+            // 上一页按钮
+            if (pagination.has_prev) {
+                html += `<button class="page-btn" onclick="loadPlayers(${page - 1})">« 上一页</button>`;
+            } else {
+                html += `<button class="page-btn disabled" disabled>« 上一页</button>`;
+            }
+            
+            // 页码按钮（显示当前页前后各2页）
+            const startPage = Math.max(1, page - 2);
+            const endPage = Math.min(totalPages, page + 2);
+            
+            // 如果起始页不是1，显示第一页和省略号
+            if (startPage > 1) {
+                html += `<button class="page-btn" onclick="loadPlayers(1)">1</button>`;
+                if (startPage > 2) {
+                    html += `<span class="page-ellipsis">...</span>`;
+                }
+            }
+            
+            // 显示页码范围
+            for (let i = startPage; i <= endPage; i++) {
+                if (i === page) {
+                    html += `<button class="page-btn active">${i}</button>`;
+                } else {
+                    html += `<button class="page-btn" onclick="loadPlayers(${i})">${i}</button>`;
+                }
+            }
+            
+            // 如果结束页不是最后一页，显示最后一页和省略号
+            if (endPage < totalPages) {
+                if (endPage < totalPages - 1) {
+                    html += `<span class="page-ellipsis">...</span>`;
+                }
+                html += `<button class="page-btn" onclick="loadPlayers(${totalPages})">${totalPages}</button>`;
+            }
+            
+            // 下一页按钮
+            if (pagination.has_next) {
+                html += `<button class="page-btn" onclick="loadPlayers(${page + 1})">下一页 »</button>`;
+            } else {
+                html += `<button class="page-btn disabled" disabled>下一页 »</button>`;
+            }
+            
+            container.innerHTML = html;
+        }
+
+        // 搜索球员
+        function searchPlayers() {
+            currentSearch = document.getElementById('search-input').value.trim();
+            loadPlayers(1); // 搜索时重置到第一页
+        }
+
+        // 排序球员
+        function sortPlayers() {
+            currentSort = document.getElementById('sort-select').value;
+            loadPlayers(1); // 排序时重置到第一页
+        }
+
+        // 改变每页显示数量
+        function changePerPage() {
+            perPage = parseInt(document.getElementById('per-page-select').value);
+            loadPlayers(1); // 改变每页数量时重置到第一页
+        }
+
+        // 显示球员详情（雷达图）
+        function showPlayerDetail(playerName) {
+            fetch(`/api/player/${encodeURIComponent(playerName)}`)
+                .then(response => response.json())
+                .then(player => {
+                    if (player.error) {
+                        alert('未找到该球员信息');
+                        return;
+                    }
+
+                    // 更新雷达图数据
+                    const age = parseInt(player.年龄) || 0;
+                    const overall = parseInt(player.总评) || 0;
+                    const potential = parseInt(player.潜力) || 0;
+                    const potentialScore = parseFloat(player.潜力评分) || 0;
+                    const valueNum = parseFloat(player.身价数值) || 0;
+                    
+                    // 年龄反向（年龄越小越好，所以用100减去年龄的相对值）
+                    const ageScore = Math.max(0, 100 - age * 2);
+                    
+                    // 身价因子（归一化到0-100）
+                    const valueScore = Math.min(valueNum * 2, 100);
+
+                    radarChart.data.datasets[0].data = [
+                        potentialScore,
+                        overall,
+                        potential,
+                        ageScore,
+                        valueScore
+                    ];
+                    radarChart.data.datasets[0].label = player.姓名 + ' - 能力雷达图';
+                    radarChart.update();
+
+                    // 滚动到图表区域
+                    document.querySelector('.chart-section').scrollIntoView({ behavior: 'smooth' });
+                })
+                .catch(error => {
+                    console.error('加载球员详情失败:', error);
+                    alert('加载球员详情失败');
+                });
+        }
+
+        // 更新数据
+        function updateData() {
+            if (!confirm('确定要更新数据吗？这将运行爬虫程序，可能需要几分钟时间。')) {
+                return;
+            }
+
+            const btn = document.getElementById('update-btn');
+            btn.disabled = true;
+            btn.textContent = '更新中...';
+            showLoading(true);
+
+            fetch('/api/update', { method: 'POST' })
+                .then(response => response.json())
+                .then(data => {
+                    showLoading(false);
+                    btn.disabled = false;
+                    btn.textContent = '🔄 一键更新数据';
+
+                    if (data.success) {
+                        alert(data.message);
+                        loadPlayers(1); // 更新后重置到第一页
+                        loadStats();
+                    } else {
+                        alert('更新失败: ' + data.message);
+                    }
+                })
+                .catch(error => {
+                    showLoading(false);
+                    btn.disabled = false;
+                    btn.textContent = '🔄 一键更新数据';
+                    alert('更新失败: ' + error.message);
+                });
+        }
+
+        // 加载统计数据
+        function loadStats() {
+            fetch('/api/stats')
+                .then(response => response.json())
+                .then(data => {
+                    document.getElementById('total-players').textContent = data.total || 0;
+                    document.getElementById('avg-age').textContent = data.avg_age || '-';
+                    document.getElementById('avg-potential').textContent = data.avg_potential || '-';
+                })
+                .catch(error => {
+                    console.error('加载统计数据失败:', error);
+                });
+        }
+
+        // 加载历史记录
+        function loadHistory() {
+            fetch('/api/history')
+                .then(response => response.json())
+                .then(data => {
+                    const historyList = document.getElementById('history-list');
+                    if (data.length === 0) {
+                        historyList.innerHTML = '<p class="empty">暂无历史记录</p>';
+                        return;
+                    }
+
+                    historyList.innerHTML = data.map(item => `
+                        <div class="history-item">
+                            <span>${item.filename}</span>
+                            <span>${item.date}</span>
+                            <span>${(item.size / 1024).toFixed(2)} KB</span>
+                            <a href="/api/history/${item.filename}" download class="btn-download">下载</a>
+                        </div>
+                    `).join('');
+                })
+                .catch(error => {
+                    console.error('加载历史记录失败:', error);
+                });
+        }
+
+        // 显示/隐藏加载提示
+        function showLoading(show) {
+            document.getElementById('loading-overlay').style.display = show ? 'flex' : 'none';
+        }
+
+        // 回车搜索
+        document.getElementById('search-input').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                searchPlayers();
+            }
+        });
+    </script>
+</body>
+</html>
+
